@@ -1,0 +1,58 @@
+name: Native build matrix
+
+on:
+  push:
+    branches: [build/checked-nullifier-result]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  native:
+    name: Native / ${{ matrix.platform }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: linux-x86_64
+            runner: ubuntu-22.04
+          - platform: linux-arm64
+            runner: ubuntu-22.04-arm
+          - platform: macos-x86_64
+            runner: macos-15-intel
+          - platform: macos-arm64
+            runner: macos-15
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5
+        with:
+          distribution: zulu
+          java-version: '8'
+      - name: Install build tools
+        run: bash scripts/setup-ci-tools.sh
+      - name: Build the JNI library and run SDK tests
+        shell: bash
+        run: |
+          set -euo pipefail
+          export MACOSX_DEPLOYMENT_TARGET=11.0
+          cmake -S cpp -B cpp/build -DCMAKE_BUILD_TYPE=Release -DNATIVE_INSTALL_ROOT="$PWD/fresh/META-INF/native"
+          cmake --build cpp/build --parallel 2
+          cmake --install cpp/build
+          cp -R fresh/META-INF/native/. src/main/resources/META-INF/native/
+          mvn -B clean test
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: native-${{ matrix.platform }}
+          path: fresh/
+          if-no-files-found: error
+          retention-days: 7
